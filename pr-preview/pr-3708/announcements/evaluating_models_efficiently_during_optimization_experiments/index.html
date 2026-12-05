@@ -2,7 +2,7 @@
 <html lang="en" data-accent-color="green" data-content_root="../../">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0"><title>Evaluating Models Efficiently During Optimization Experiments - Model Optimizer 0.0.1.dev1+g9de92ad57</title><link rel="index" title="Index" href="../../genindex.html" /><link rel="search" title="Search" href="../../search.html" /><link rel="next" title="Reproducibility notes" href="reproducibility/index.html" /><link rel="prev" title="Evaluation" href="../../guides/evaluation/index.html" /><script>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"><title>Evaluating Models Efficiently During Optimization Experiments - Model Optimizer 0.0.1.dev1+gc99518e84</title><link rel="index" title="Index" href="../../genindex.html" /><link rel="search" title="Search" href="../../search.html" /><link rel="next" title="Reproducibility notes" href="reproducibility/index.html" /><link rel="prev" title="Evaluation" href="../../guides/evaluation/index.html" /><script>
     function setColorMode(t){let e=document.documentElement;e.setAttribute("data-color-mode",t);let a=window.matchMedia&&window.matchMedia("(prefers-color-scheme: dark)").matches,s=t;"auto"===t&&(s=a?"dark":"light"),"light"===s?(e.classList.remove("dark"),e.classList.add("light")):(e.classList.remove("light"),e.classList.add("dark"))}
     setColorMode(localStorage._theme||"auto");
   </script><link rel="stylesheet" type="text/css" href="../../_static/pygments.css?v=e1a1ceaf" />
@@ -197,6 +197,7 @@ data-aria-dark="Switch to auto color mode">
 </li>
 <li class="toctree-l2"><a class="reference internal" href="../../reference/generated/modelopt.torch.html">torch</a><ul>
 <li class="toctree-l3"><a class="reference internal" href="../../reference/generated/modelopt.torch.distill.html">distill</a><ul>
+<li class="toctree-l4"><a class="reference internal" href="../../reference/generated/modelopt.torch.distill.bypass.html">modelopt.torch.distill.bypass</a></li>
 <li class="toctree-l4"><a class="reference internal" href="../../reference/generated/modelopt.torch.distill.config.html">config</a></li>
 <li class="toctree-l4"><a class="reference internal" href="../../reference/generated/modelopt.torch.distill.distillation.html">distillation</a></li>
 <li class="toctree-l4"><a class="reference internal" href="../../reference/generated/modelopt.torch.distill.distillation_model.html">distillation_model</a></li>
@@ -743,8 +744,12 @@ compute one average score per complete run, then estimate uncertainty across ind
 Multiple complete passes can be expensive. If scores vary widely across runs, you need more
 repetitions to reach the same precision.</p></li>
 <li><p><strong>Question-level: get accurate results quickly for the domain represented by a benchmark.</strong>
-Use representative questions: compute an average score per question across repetitions, then
-estimate uncertainty across questions. With sufficiently independent questions, this approach can support faster experimentation.</p></li>
+Use representative questions. Draw a seeded random subset, stratified proportionally by
+category where the benchmark has categories, and freeze the question IDs for both models
+before looking at results.
+Compute an average score per question across repetitions, then estimate uncertainty across
+questions. With sufficiently independent questions, this approach can support faster
+experimentation.</p></li>
 </ul>
 <p>In both approaches, we produce the same aggregate mean score by averaging across all questions
 and repetitions. Using question-level versus repetition-level analysis only changes how we
@@ -752,8 +757,11 @@ calculate confidence intervals and p-values. What you can compare later depends 
 you use:</p>
 <ul class="simple">
 <li><p><strong>Within an experiment</strong>, use paired analysis when both checkpoints answer the same questions.</p></li>
-<li><p><strong>Across experiments</strong>, report an aggregate score per checkpoint. Keep per-question results for
-paired analysis when you can match the question IDs.</p></li>
+<li><p><strong>Across experiments.</strong> When checkpoints are evaluated on different days, server versions, or
+hardware, session-to-session drift can exceed within-session noise. Complete runs
+(repetition-level) are then the safer unit for uncertainty, and ideally the reference checkpoint
+is re-run in the same session. Keep per-question results for paired analysis when you can
+match the question IDs.</p></li>
 </ul>
 <p>Is question-level analysis reliable on real benchmarks compared with repetition-level analysis?
 We compare the two approaches by spending the same response budget on more questions or
@@ -788,6 +796,9 @@ pilot. During experimentation, stopping at the first p &lt; 0.05 can speed up de
 cost of a higher risk of a false positive. For final evaluation results, set the response count
 after the staged preliminary evaluation and before the final run. Use only responses from that
 run for the final test.</p>
+<p>For release evaluations, follow the minimum-run requirements in the
+<a class="reference external" href="https://github.com/NVIDIA/Model-Optimizer/blob/main/skills/modelopt-compare-results/SKILL.md#comparability-checklist" rel="noopener noreferrer" target="_blank">ModelOpt results-comparison skill</a>,
+including at least eight valid SciCode runs per checkpoint.</p>
 <a class="reference internal image-reference" href="../../_images/scicode-cap-data-volume.svg"><img alt="SciCode cap-hit rate evidence excluding the 44 recovery-training subtasks: blue points increase coverage from ten to 294 subtasks with one repetition; green points add repetitions on all 294 subtasks, reaching 2,352 responses per model. The ten-subtask subset has no observed cap hits and no informative bootstrap interval. The lower panel shows permutation p-values." src="../../_images/scicode-cap-data-volume.svg" style="width: 640px;" />
 </a>
 </section>
