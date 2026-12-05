@@ -35,7 +35,7 @@ from modelopt.onnx.quantization.autotune.benchmark import (
     default_timing_cache_file,
 )
 from modelopt.onnx.quantization.autotune.common import Config, PatternCache
-from modelopt.onnx.quantization.qdq_utils import get_quantized_tensors
+from modelopt.onnx.quantization.qdq_utils import get_quantized_float_tensors
 
 _benchmark_instance = None
 
@@ -378,7 +378,7 @@ def region_pattern_autotuning_workflow(
         if qdq_baseline_path.exists():
             logger.info(f"Importing patterns from QDQ baseline: {qdq_baseline_model}")
             qdq_model = onnx.load(str(qdq_baseline_path))
-            quantized_tensors = get_quantized_tensors(qdq_model)
+            quantized_tensors = get_quantized_float_tensors(qdq_model)
             logger.debug(f"Found {len(quantized_tensors)} quantized tensors in baseline")
             autotuner.import_insertion_points(quantized_tensors)
             logger.info("Pattern import complete")

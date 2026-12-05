@@ -1361,6 +1361,43 @@ def get_quantized_tensors(onnx_model: onnx.ModelProto) -> set[str]:
     return quantized_tensors
 
 
+def get_quantized_float_tensors(onnx_model: onnx.ModelProto) -> set[str]:
+    """Get the float-side tensor names quantized by a QDQ model's Q/DQ pairs.
+
+    Unlike :func:`get_quantized_tensors`, which returns the quantized-side
+    names fed to each ``DequantizeLinear`` (e.g. ``c_QuantizeLinear_Output``
+    in a model produced by ONNX Runtime), this follows each
+    ``DequantizeLinear`` back to the ``QuantizeLinear`` producing its input
+    and returns that node's input: the name the tensor has in the float
+    graph (e.g. ``c``). This is the naming space of the float model, so the
+    result can be matched against it (e.g. when importing insertion points
+    from a QDQ baseline for autotuning).
+
+    ``DequantizeLinear`` nodes with no producing ``QuantizeLinear`` (weight
+    dequantization from a quantized initializer) are skipped: autotune
+    insertion points quantize a node's activation and weight inputs
+    together, so the activation sites alone recover the same schemes.
+
+    Args:
+        onnx_model: QDQ ONNX model protobuf to analyze
+
+    Returns:
+        Set of float-side tensor names that have a Q/DQ pair in the model
+    """
+    quantize_inputs = {
+        node.output[0]: node.input[0]
+        for node in onnx_model.graph.node
+        if node.op_type == "QuantizeLinear" and node.input and node.output
+    }
+    float_tensors = {
+        quantize_inputs[node.input[0]]
+        for node in onnx_model.graph.node
+        if node.op_type == "DequantizeLinear" and node.input and node.input[0] in quantize_inputs
+    }
+    logger.debug(f"Found {len(float_tensors)} quantized float tensors in ONNX model")
+    return float_tensors
+
+
 _LEGACY_LLM_EXPORT_DEPRECATION_MSG = (
     "{name} in modelopt.onnx.quantization.qdq_utils is deprecated and will be "
     "removed in a future release. Use modelopt.onnx.export "

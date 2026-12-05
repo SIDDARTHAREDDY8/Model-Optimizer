@@ -20,11 +20,16 @@ from pathlib import Path
 import onnx
 import pytest
 from _test_utils.onnx.quantization.autotune import models as _test_models
+from onnx import TensorProto, helper
 
 import modelopt.onnx.quantization.autotune.__main__ as autotune_cli
 import modelopt.onnx.quantization.autotune.workflows as workflows
 from modelopt.onnx.quantization.autotune.autotuner import QDQAutotuner
 from modelopt.onnx.quantization.autotune.common import Config
+from modelopt.onnx.quantization.qdq_utils import (
+    get_quantized_float_tensors,
+    get_quantized_tensors,
+)
 
 
 def _save_checkpoint(model, state_path: Path, quant_type: str, baseline_ms: float = 1.0) -> bytes:
@@ -178,3 +183,89 @@ def test_workflow_cleans_temporary_output_dir_when_omitted(monkeypatch, tmp_path
     assert autotuner.config.default_quant_type == "int8"
     assert len(created_dirs) == 1
     assert not created_dirs[0].exists()
+
+
+def test_qdq_baseline_import_recovers_insertion_points_from_ort_style_model():
+    """Regression test for #3739: an ONNX Runtime QDQ baseline names Q/DQ
+    outputs differently from the float graph (``c_QuantizeLinear_Output``),
+    so importing the quantized-side names seeded empty schemes. The baseline
+    import must map each Q/DQ site back to its float-side tensor name."""
+    weight = helper.make_tensor("W", TensorProto.FLOAT, [4, 3, 3, 3], [0.1] * 108)
+    float_graph = helper.make_graph(
+        [
+            helper.make_node("Conv", ["x", "W"], ["c"], pads=[1, 1, 1, 1]),
+            helper.make_node("Relu", ["c"], ["r"]),
+        ],
+        "float",
+        [helper.make_tensor_value_info("x", TensorProto.FLOAT, [1, 3, 8, 8])],
+        [helper.make_tensor_value_info("r", TensorProto.FLOAT, [1, 4, 8, 8])],
+        [weight],
+    )
+    float_model = helper.make_model(float_graph, opset_imports=[helper.make_opsetid("", 17)])
+
+    def _qdq_pair(name):
+        scale = helper.make_tensor(f"{name}_scale", TensorProto.FLOAT, [], [0.1])
+        zero_point = helper.make_tensor(f"{name}_zero_point", TensorProto.INT8, [], [0])
+        nodes = [
+            helper.make_node(
+                "QuantizeLinear",
+                [name, f"{name}_scale", f"{name}_zero_point"],
+                [f"{name}_QuantizeLinear_Output"],
+            ),
+            helper.make_node(
+                "DequantizeLinear",
+                [f"{name}_QuantizeLinear_Output", f"{name}_scale", f"{name}_zero_point"],
+                [f"{name}_DequantizeLinear_Output"],
+            ),
+        ]
+        return nodes, [scale, zero_point]
+
+    x_nodes, x_inits = _qdq_pair("x")
+    c_nodes, c_inits = _qdq_pair("c")
+    # Weight dequantization from a quantized initializer has no
+    # QuantizeLinear, as in an ONNX Runtime QDQ model.
+    w_scale = helper.make_tensor("W_scale", TensorProto.FLOAT, [], [0.1])
+    w_zero_point = helper.make_tensor("W_zero_point", TensorProto.INT8, [], [0])
+    w_quantized = helper.make_tensor("W_quantized", TensorProto.INT8, [4, 3, 3, 3], [1] * 108)
+    baseline_graph = helper.make_graph(
+        [
+            *x_nodes,
+            helper.make_node(
+                "DequantizeLinear",
+                ["W_quantized", "W_scale", "W_zero_point"],
+                ["W_DequantizeLinear_Output"],
+            ),
+            helper.make_node(
+                "Conv",
+                ["x_DequantizeLinear_Output", "W_DequantizeLinear_Output"],
+                ["c"],
+                pads=[1, 1, 1, 1],
+            ),
+            *c_nodes,
+            helper.make_node("Relu", ["c_DequantizeLinear_Output"], ["r"]),
+        ],
+        "baseline_qdq",
+        [helper.make_tensor_value_info("x", TensorProto.FLOAT, [1, 3, 8, 8])],
+        [helper.make_tensor_value_info("r", TensorProto.FLOAT, [1, 4, 8, 8])],
+        [*x_inits, *c_inits, w_scale, w_zero_point, w_quantized],
+    )
+    baseline = helper.make_model(baseline_graph, opset_imports=[helper.make_opsetid("", 17)])
+
+    # Quantized-side names match nothing in the float graph; float-side do.
+    assert get_quantized_tensors(baseline) == {
+        "x_QuantizeLinear_Output",
+        "c_QuantizeLinear_Output",
+        "W_quantized",
+    }
+    float_tensors = get_quantized_float_tensors(baseline)
+    assert float_tensors == {"x", "c"}
+
+    tuner = QDQAutotuner(float_model)
+    tuner.initialize()
+    tuner.import_insertion_points(float_tensors)
+    imported_points = [
+        len(scheme.node_inputs) + len(scheme.child_region_inputs) + len(scheme.region_outputs)
+        for pattern_schemes in tuner.pattern_cache.pattern_schemes
+        for scheme in pattern_schemes.schemes
+    ]
+    assert imported_points and max(imported_points) > 0
